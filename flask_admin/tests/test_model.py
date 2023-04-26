@@ -1,5 +1,3 @@
-import wtforms
-
 from flask import Flask
 
 try:
@@ -14,14 +12,6 @@ from flask_admin import Admin, form
 from flask_admin._compat import iteritems, itervalues
 from flask_admin.model import base, filters
 from flask_admin.model.template import macro
-
-
-def wtforms2_and_up(func):
-    """Decorator for skipping test if wtforms <2
-    """
-    if int(wtforms.__version__[0]) < 2:
-        func.__test__ = False
-    return func
 
 
 class Model(object):
@@ -192,7 +182,8 @@ def test_mockview():
     # Attempt to delete model
     rv = client.post('/admin/model/delete/?id=3')
     assert rv.status_code == 302
-    assert rv.headers['location'] == 'http://localhost/admin/model/'
+    # werkzeug 2.1.0+ returns *relative* location header by default, so just check the end
+    assert rv.headers['location'].endswith('/admin/model/')
 
     # Create a dispatched application to test that edit view's "save and
     # continue" functionality works when app is not located at root
@@ -200,12 +191,19 @@ def test_mockview():
     dispatched_app = DispatcherMiddleware(dummy_app, {'/dispatched': app})
     dispatched_client = Client(dispatched_app)
 
-    app_iter, status, headers = dispatched_client.post(
+    rv = dispatched_client.post(
         '/dispatched/admin/model/edit/?id=3',
         data=dict(col1='another test!', col2='test@', col3='test#', _continue_editing='True'))
 
+    # werkzeug 2.1.0+ always returns a `TestResponse` instance (backward-compat as tuple is removed)
+    if isinstance(rv, tuple):
+        app_iter, status, headers = rv
+    else:
+        status = rv.status
+        headers = rv.headers
+
     assert status == '302 FOUND'
-    assert headers['Location'] == 'http://localhost/dispatched/admin/model/edit/?id=3'
+    assert headers['Location'].endswith('/dispatched/admin/model/edit/?id=3')
     model = view.updated_models.pop()
     assert model.col1 == 'another test!'
 
@@ -345,7 +343,6 @@ def test_form():
     pass
 
 
-@wtforms2_and_up
 def test_csrf():
     class SecureModelView(MockModelView):
         form_base_class = form.SecureForm
@@ -644,7 +641,7 @@ def test_export_csv():
         ",6\r\n" == data
 
     # test column_formatters_export and column_formatters_export
-    type_formatters = {type(None): lambda view, value: "null"}
+    type_formatters = {type(None): lambda view, value, name: "null"}
 
     view = MockModelView(
         Model, view_data, can_export=True, column_list=['col1', 'col2'],
